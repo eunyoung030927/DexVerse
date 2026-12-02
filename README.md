@@ -38,6 +38,11 @@ for demo preparation, dataset conversion, training, and a short policy rollout.
 See [demo download and H5 conversion](docs/demo_conversion.md) for more selection options, or run
 `python scripts/list_envs.py` for the registered task catalog.
 
+**Wrist values across hands.** The raw virtual wrist joints mean different things for each floating hand (axes, order,
+base rotation, home pose, pivot). Datasets and policies use the common [wrist convention v1](docs/wrist_convention.md)
+instead: the `wrist_v1` dataset columns give the pose of one wrist frame (origin at the arm mounting face) in the world
+frame, with the same meaning for every hand.
+
 ## Repository Structure
 
 The repository is organized as an Isaac Lab extension project: the installable Python package lives
