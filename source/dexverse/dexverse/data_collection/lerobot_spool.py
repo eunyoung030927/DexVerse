@@ -135,6 +135,14 @@ EE_STATE_BLOCKS = {
     "observation.state.ee_delta": _DELTA6,
     "observation.state.ee_init": _DELTA6,
 }
+# Common wrist convention v1 (dexverse.robot_agents.wrist_convention): pose of the wrist frame W (origin = arm
+# mounting face, x fingertips, z palm side) in the world / environment frame relative to the home pose -- the same
+# meaning for every hand. Stored for the hands that have an entry in that table.
+_WRIST6 = ("wrist_x", "wrist_y", "wrist_z", "wrist_rx", "wrist_ry", "wrist_rz")
+_WRIST9 = ("wrist_x", "wrist_y", "wrist_z") + tuple(f"wrist_r6d_{i}" for i in range(6))
+WRIST_ACTION_BLOCKS = {"action.wrist_v1": _WRIST6, "action.wrist_v1_rot6d": _WRIST9}
+WRIST_STATE_BLOCKS = {"observation.state.wrist_v1": _WRIST6, "observation.state.wrist_v1_rot6d": _WRIST9}
+WRIST_CONVENTION = "v1"
 
 # Datasets go to local disk: CIFS / NFS mounts corrupt or stall the writer's large sequential writes.
 DATASETS_DIR_ENV = "DEXVERSE_LEROBOT_DIR"
@@ -330,6 +338,67 @@ def rot6d(rot) -> np.ndarray:
     """6D rotation ``[R[:,0], R[:,1]]`` (first two columns of the matrix) per row, (T, 6)."""
     m = rot.as_matrix()
     return m[:, :, :2].transpose(0, 2, 1).reshape(len(m), 6)
+
+
+def _xyzw(q_wxyz):
+    return [q_wxyz[1], q_wxyz[2], q_wxyz[3], q_wxyz[0]]
+
+
+def ee_to_wrist_v1(p, rot, hand: dict):
+    """Chain pose of a hand (``_chain_pose``: pivot displacement ``p`` (T, 3) and rotation ``rot`` from the zero
+    configuration, both in the hand's base frame) -> the common wrist value: ``(pos (T, 3), Rotation (T))`` =
+    world position of W minus the home position, and W's world rotation relative to the home rotation.
+    ``hand["wrist_v1"]`` holds the hand's measured zero pose and its table entry (see
+    ``LeRobotSpoolRecorder._measure_wrist_axes``)."""
+    from scipy.spatial.transform import Rotation  # noqa: PLC0415
+
+    w = hand["wrist_v1"]
+    base, r0 = Rotation.from_quat(_xyzw(w["base_rot"])), Rotation.from_quat(_xyzw(w["last_body_rot0"]))
+    r_lb = base * rot * base.inv() * r0                                   # world rotation of last_body
+    p_lb = np.asarray(w["last_body_pos0"], dtype=np.float64) + base.apply(np.asarray(p, dtype=np.float64))
+    r_w = r_lb * Rotation.from_quat(_xyzw(w["last_body_to_wrist_rot"]))
+    p_w = p_lb + r_lb.apply(np.asarray(w["last_body_to_wrist_pos"], dtype=np.float64))
+    home = Rotation.from_quat(_xyzw(w["home_rot"]))
+    return p_w - np.asarray(w["home_pos"], dtype=np.float64), home.inv() * r_w
+
+
+def wrist_v1_to_ee(pos, rot, hand: dict):
+    """Inverse of :func:`ee_to_wrist_v1`: common wrist value -> ``(p, Rotation)`` of the hand's chain pose."""
+    from scipy.spatial.transform import Rotation  # noqa: PLC0415
+
+    w = hand["wrist_v1"]
+    base, r0 = Rotation.from_quat(_xyzw(w["base_rot"])), Rotation.from_quat(_xyzw(w["last_body_rot0"]))
+    r_w = Rotation.from_quat(_xyzw(w["home_rot"])) * rot
+    r_lb = r_w * Rotation.from_quat(_xyzw(w["last_body_to_wrist_rot"])).inv()
+    p_lb = (np.asarray(pos, dtype=np.float64) + np.asarray(w["home_pos"], dtype=np.float64)
+            - r_lb.apply(np.asarray(w["last_body_to_wrist_pos"], dtype=np.float64)))
+    return base.inv().apply(p_lb - np.asarray(w["last_body_pos0"], dtype=np.float64)), base.inv() * r_lb * r0.inv() * base
+
+
+def has_wrist_v1(hands: list[dict]) -> bool:
+    return bool(hands) and all("wrist_v1" in h for h in hands)
+
+
+def wrist_v1_columns(actions: np.ndarray, joint_pos: np.ndarray, hands: list[dict], action_joint_ids: list[int]) -> dict:
+    """Common-convention wrist columns of one episode: ``action.wrist_v1`` / ``_rot6d`` from the commanded joint
+    targets and ``observation.state.wrist_v1`` / ``_rot6d`` from the measured joint positions (layout of the
+    ``ee`` versions: each hand's six wrist columns replaced by its wrist block, finger columns unchanged)."""
+    a, q = np.asarray(actions, dtype=np.float64), np.asarray(joint_pos, dtype=np.float64)
+    items = _ee_layout_items(a.shape[1], hands)
+    act = {k: [] for k in WRIST_ACTION_BLOCKS}
+    obs = {k: [] for k in WRIST_STATE_BLOCKS}
+    for h in hands:
+        p, rot, _, _ = wrist_command_poses(a, h)
+        pos, rel = ee_to_wrist_v1(p, rot, h)
+        act["action.wrist_v1"].append(np.hstack([pos, rel.as_rotvec()]))
+        act["action.wrist_v1_rot6d"].append(np.hstack([pos, rot6d(rel)]))
+        p, rot = wrist_state_poses(q, h)
+        pos, rel = ee_to_wrist_v1(p, rot, h)
+        obs["observation.state.wrist_v1"].append(np.hstack([pos, rel.as_rotvec()]))
+        obs["observation.state.wrist_v1_rot6d"].append(np.hstack([pos, rot6d(rel)]))
+    out = {k: _assemble(hands, items, b, lambda c: a[:, c]) for k, b in act.items()}
+    out.update({k: _assemble(hands, items, b, lambda c: q[:, action_joint_ids[c]]) for k, b in obs.items()})
+    return out
 
 
 def _ee_layout_items(n_cols: int, hands: list[dict]):
@@ -625,6 +694,17 @@ class LeRobotSpoolRecorder:
             hands.append({"side": side, "trans": cols(h["wrist_trans_indices"]), "rot": rot})
         return hands
 
+    def _wrist_convention_entry(self):
+        """Table entry of the common wrist convention for this robot (single hands in the table only), or None."""
+        from dexverse.robot_agents import wrist_convention as WC  # noqa: PLC0415
+
+        entry = WC.HAND_WRISTS.get(self.robot_type)
+        if entry is None or len(self.ee_hands) != 1 or not self.robot.find_bodies(entry.last_body)[0]:
+            if self.ee_hands:
+                print(f"[lerobot] no common wrist convention entry for {self.robot_type}: wrist_v1 columns are NOT written")
+            return None
+        return entry
+
     def _palm_bodies(self, env_cfg):
         """Palm body id per entry of ``self.ee_hands`` (wrist-pose checks / axis measurement)."""
         rc = getattr(env_cfg, "robot_config", None)
@@ -663,6 +743,8 @@ class LeRobotSpoolRecorder:
             tf = view.get_link_transforms()[0, bid].detach().to("cpu").numpy().astype(np.float64)
             return tf[:3], Rotation.from_quat(tf[3:7])   # PhysX tensors: position + quaternion (x, y, z, w)
 
+        wrist_entry = self._wrist_convention_entry()
+        origin = self.env.scene.env_origins[0].detach().to("cpu").numpy().astype(np.float64)
         try:
             for h, bid in zip(self.ee_hands, self.palm_ids):
                 qz = q0.clone()
@@ -670,6 +752,20 @@ class LeRobotSpoolRecorder:
                     qz[0, j["joint_id"]] = 0.0
                 set_q(qz)
                 p0, r0 = palm(bid)
+                if wrist_entry is not None:   # common wrist convention v1: zero pose of last_body, environment frame
+                    from dexverse.robot_agents import wrist_convention as WC  # noqa: PLC0415
+
+                    lp, lr = palm(int(robot.find_bodies(wrist_entry.last_body)[0][0]))
+                    wp, wq = WC.last_body_to_wrist(wrist_entry)
+                    lq, bq = lr.as_quat(), base.as_quat()
+                    h["wrist_v1"] = {
+                        "convention": WRIST_CONVENTION, "last_body": wrist_entry.last_body,
+                        "base_rot": [float(bq[3]), float(bq[0]), float(bq[1]), float(bq[2])],
+                        "last_body_pos0": (lp - origin).tolist(),
+                        "last_body_rot0": [float(lq[3]), float(lq[0]), float(lq[1]), float(lq[2])],
+                        "last_body_to_wrist_pos": list(wp), "last_body_to_wrist_rot": list(wq),
+                        "home_pos": list(WC.WRIST_HOME_POS), "home_rot": list(WC.WRIST_HOME_ROT),
+                    }
                 for j in h["rot"]:
                     q1 = qz.clone()
                     q1[0, j["joint_id"]] = eps_rot
@@ -701,7 +797,10 @@ class LeRobotSpoolRecorder:
                                                 "names": self.state_names}
         feats["action"] = {"dtype": "float32", "shape": [len(self.action_names)], "names": self.action_names}
         if self.ee_hands:
-            for key, block in {**EE_STATE_BLOCKS, **EE_ACTION_BLOCKS}.items():
+            blocks = {**EE_STATE_BLOCKS, **EE_ACTION_BLOCKS}
+            if has_wrist_v1(self.ee_hands):
+                blocks.update({**WRIST_STATE_BLOCKS, **WRIST_ACTION_BLOCKS})
+            for key, block in blocks.items():
                 names = ee_names(self.action_names, self.ee_hands, block)
                 feats[key] = {"dtype": "float32", "shape": [len(names)], "names": names}
         if self.tactile is not None:
@@ -792,6 +891,16 @@ class LeRobotSpoolRecorder:
                                              "the state that goes with action.ee_delta_init",
             } if self.ee_hands else None,
             "ee_hands": self.ee_hands,
+            "wrist_convention": WRIST_CONVENTION if has_wrist_v1(self.ee_hands) else None,
+            "wrist_v1": {
+                "action.wrist_v1": "[x,y,z,rx,ry,rz] commanded pose of the wrist frame W (origin = arm mounting face, "
+                                   "x fingertips, z palm side, y = z x x) in the environment frame relative to the home "
+                                   "pose: position p_W - home_pos (m, world axes), rotation home_rot^-1 R_W as a "
+                                   "rotation vector (rad). Same meaning for every hand (docs/wrist_convention.md)",
+                "action.wrist_v1_rot6d": "[x,y,z,r6d_0..5] same pose, rotation as the first two COLUMNS of the matrix",
+                "observation.state.wrist_v1": "[x,y,z,rx,ry,rz] measured pose of W, same frame",
+                "observation.state.wrist_v1_rot6d": "[x,y,z,r6d_0..5] measured pose of W, 6D rotation",
+            } if has_wrist_v1(self.ee_hands) else None,
             "alignment": "frame t = (observation before action t, action t)",
             "tactile_logging": self.tactile_status,
             **({"tactile": self._tactile_info()} if self.tactile is not None else {}),
@@ -1057,6 +1166,8 @@ class LeRobotSpoolRecorder:
         if self.ee_hands:
             arrays.update(ee_state_columns(joint_pos, self.ee_hands, self.action_joint_ids))
             arrays.update(ee_action_columns(action, joint_pos, self.ee_hands))
+            if has_wrist_v1(self.ee_hands):
+                arrays.update(wrist_v1_columns(action, joint_pos, self.ee_hands, self.action_joint_ids))
         tactile_peak = None
         if self.tactile is not None:
             for q in ep["tactile"][0]:

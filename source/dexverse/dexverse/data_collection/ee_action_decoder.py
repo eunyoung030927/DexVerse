@@ -5,6 +5,10 @@
 
 """Decode the EE action versions recorded by :mod:`lerobot_spool` (e.g. a policy trained on one) to env actions.
 
+``action.wrist_v1`` / ``action.wrist_v1_rot6d`` (common wrist convention, docs/wrist_convention.md: pose of the wrist
+frame W in the world frame, the same meaning for every hand) are decoded the same way: the wrist value is turned
+into the hand's own chain pose (:func:`lerobot_spool.wrist_v1_to_ee`) and then into its virtual-joint targets.
+
 :class:`EEActionDecoder` maps rows of ``action.ee_abs`` / ``action.ee_abs_rot6d`` / ``action.ee_delta`` /
 ``action.ee_delta_init`` back to the env action: 6D -> rotation by Gram-Schmidt (Zhou et al. 2019), deltas
 composed onto the previous command / the measured start pose, and the wrist rotation decomposed into the
@@ -108,11 +112,15 @@ class EEActionDecoder:
     """
 
     def __init__(self, hands: list[dict], n_action: int, kind: str):
-        if kind not in _S.EE_ACTION_BLOCKS:
-            raise ValueError(f"kind must be one of {list(_S.EE_ACTION_BLOCKS)}, got {kind!r}")
+        blocks = {**_S.EE_ACTION_BLOCKS, **_S.WRIST_ACTION_BLOCKS}
+        if kind not in blocks:
+            raise ValueError(f"kind must be one of {list(blocks)}, got {kind!r}")
+        if kind in _S.WRIST_ACTION_BLOCKS and not _S.has_wrist_v1(hands):
+            raise ValueError(f"{kind} needs the common wrist convention data of every hand (ee_hands[*]['wrist_v1']); "
+                             "this dataset / robot has none")
         self.hands, self.n_action, self.kind = hands, int(n_action), kind
         self.items = _S._ee_layout_items(self.n_action, hands)
-        self.width = len(_S.EE_ACTION_BLOCKS[kind])
+        self.width = len(blocks[kind])
         self.reset()
 
     def _split(self, row, width):
@@ -164,6 +172,9 @@ class EEActionDecoder:
                 b, prev = blocks[("wrist", i)], self._prev[i]
                 if self.kind in ("action.ee_abs", "action.ee_abs_rot6d"):
                     p, rot = self._pose(b)
+                elif self.kind in _S.WRIST_ACTION_BLOCKS:   # common wrist convention v1 -> this hand's chain pose
+                    pos, rel = self._pose(b)
+                    p, rot = _S.wrist_v1_to_ee(pos, rel, h)
                 elif self.kind == "action.ee_delta":
                     p, rot = prev["p"] + b[:3], Rotation.from_rotvec(b[3:6]) * prev["rot"]
                 else:
