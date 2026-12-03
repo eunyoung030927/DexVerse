@@ -694,16 +694,17 @@ class LeRobotSpoolRecorder:
             hands.append({"side": side, "trans": cols(h["wrist_trans_indices"]), "rot": rot})
         return hands
 
-    def _wrist_convention_entry(self):
-        """Table entry of the common wrist convention for this robot (single hands in the table only), or None."""
+    def _wrist_convention_entries(self):
+        """Table entry of the common wrist convention per entry of ``self.ee_hands``, or None when a hand of this
+        robot has none (then no wrist_v1 columns are written)."""
         from dexverse.robot_agents import wrist_convention as WC  # noqa: PLC0415
 
-        entry = WC.HAND_WRISTS.get(self.robot_type)
-        if entry is None or len(self.ee_hands) != 1 or not self.robot.find_bodies(entry.last_body)[0]:
+        entries = [WC.hand_wrist(self.robot_type, h["side"], len(self.ee_hands)) for h in self.ee_hands]
+        if not entries or any(e is None or not self.robot.find_bodies(e.last_body)[0] for e in entries):
             if self.ee_hands:
                 print(f"[lerobot] no common wrist convention entry for {self.robot_type}: wrist_v1 columns are NOT written")
             return None
-        return entry
+        return entries
 
     def _palm_bodies(self, env_cfg):
         """Palm body id per entry of ``self.ee_hands`` (wrist-pose checks / axis measurement)."""
@@ -743,10 +744,10 @@ class LeRobotSpoolRecorder:
             tf = view.get_link_transforms()[0, bid].detach().to("cpu").numpy().astype(np.float64)
             return tf[:3], Rotation.from_quat(tf[3:7])   # PhysX tensors: position + quaternion (x, y, z, w)
 
-        wrist_entry = self._wrist_convention_entry()
+        wrist_entries = self._wrist_convention_entries() or [None] * len(self.ee_hands)
         origin = self.env.scene.env_origins[0].detach().to("cpu").numpy().astype(np.float64)
         try:
-            for h, bid in zip(self.ee_hands, self.palm_ids):
+            for h, bid, wrist_entry in zip(self.ee_hands, self.palm_ids, wrist_entries):
                 qz = q0.clone()
                 for j in h["trans"] + h["rot"]:
                     qz[0, j["joint_id"]] = 0.0

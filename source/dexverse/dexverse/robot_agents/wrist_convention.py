@@ -23,7 +23,8 @@ The table gives W on each hand: the mounting point and W's axes in the hand root
 pose in ``last_body`` (child body of the hand's last virtual rotation joint; its origin is the point the released
 rotation joints turn about). Checked in the simulator by ``scripts/env_tools/check_wrist_convention.py``.
 
-Right single hands only so far (2026-12-02); left / bimanual hands have no entry and get no wrist_v1 columns.
+Covered: the six right single hands (2026-12-02), the left single hands and both hands of the bimanual robots
+(2026-12-03; no left single LEAP exists). A robot without an entry gets no wrist_v1 columns.
 
 This module is pure Python (no Isaac / numpy imports) so it loads anywhere.
 """
@@ -126,7 +127,146 @@ HAND_WRISTS: dict[str, HandWrist] = {
         last_body="right_palm_link",
         last_body_to_root=(_O, _I),
     ),
+    # --- left single hands and bimanual robots (2026-12-03) -----------------------------------------------------
+    # Derived from the right single hands above, in the simulator at the all-zero joint configuration:
+    # * right hand of a bimanual robot: same links as the single right hand (body origins match to 0.000 mm), so
+    #   W is the single right hand's W expressed in the palm body;
+    # * left hands: the palm-frame mirror image of the right hand's W origin, with x = fingertips, z = palm side and
+    #   y = z x x (the convention is NOT mirrored, so y points to the opposite anatomical side than on a right hand).
+    #   Mirror found by matching the body origins of the two hands: Shadow x -> -x (0.000 mm), Sharpa y -> -y
+    #   (0.001 mm), Wuji y -> -y (0.3 mm), Inspire z -> -z (2.7 mm; mount at the palm-frame origin either way),
+    #   Allegro y -> -y (the mount is on the mirror plane), LEAP y -> -y plus a shift fitted on the palm attachment
+    #   points (thumb base and the three finger pip bodies, 0.4 mm): the LEAP left palm part has its own frame.
+    # ``root_link`` is the palm body here and ``last_body_to_root`` its pose in ``last_body`` (measured).
+    # Keys: ``<robot_type>`` for a single hand, ``<robot_type>:<side>`` for each hand of a bimanual robot.
+    "floating_shadow_left": HandWrist(
+        root_link="palm",
+        mount_point=(0.0, 0.01, -0.24701),
+        root_to_wrist_rot=(0.5, 0.5, -0.5, 0.5),
+        last_body="z_rotation_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (0.5000031, 0.5, 0.4999969, 0.5)),
+    ),
+    "floating_shadow_bimanual:right": HandWrist(
+        root_link="rh_palm",
+        mount_point=(0.0, 0.01, -0.24701),
+        root_to_wrist_rot=(0.5, 0.5, -0.5, 0.5),
+        last_body="rh_z_rotation_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (0.5000031, 0.5, 0.4999969, 0.5)),
+    ),
+    "floating_shadow_bimanual:left": HandWrist(
+        root_link="lh_palm",
+        mount_point=(0.0, 0.01, -0.24701),
+        root_to_wrist_rot=(0.5, 0.5, -0.5, 0.5),
+        last_body="lh_z_rotation_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (0.5000031, 0.5, 0.4999969, 0.5)),
+    ),
+    "floating_allegro_left": HandWrist(
+        root_link="palm",
+        mount_point=(0.0, 0.0, -0.03),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="z_rotation_joint_link",
+        last_body_to_root=((0.03, 0.0, 0.0), (0.7071055, 0.0, 0.7071081, 0.0)),
+    ),
+    "floating_allegro_bimanual:right": HandWrist(
+        root_link="right_palm",
+        mount_point=(0.0, 0.0, -0.03),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="right_wrist_rot_z_link",
+        last_body_to_root=((0.03, 0.0, 0.0), (0.7071055, 0.0, 0.7071081, 0.0)),
+    ),
+    "floating_allegro_bimanual:left": HandWrist(
+        root_link="left_palm",
+        mount_point=(0.0, 0.0, -0.03),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="left_wrist_rot_z_link",
+        last_body_to_root=((0.03, 0.0, 0.0), (0.7071055, 0.0, 0.7071081, 0.0)),
+    ),
+    "floating_inspire_left": HandWrist(
+        root_link="hand_base_link",
+        mount_point=(0.0, 0.0, 0.0),
+        root_to_wrist_rot=(0.5, 0.5, -0.5, -0.5),
+        last_body="z_rotation_joint_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (0.5000016, 0.5000003, -0.4999984, 0.4999997)),
+    ),
+    "floating_inspire_bimanual:right": HandWrist(
+        root_link="right_hand_base_link",
+        mount_point=(0.0, 0.0, 0.0),
+        root_to_wrist_rot=(0.5, 0.5, -0.5, -0.5),
+        last_body="right_wrist_rot_z_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (0.5, 0.5000018, -0.4999969, 0.5000012)),
+    ),
+    "floating_inspire_bimanual:left": HandWrist(
+        root_link="left_hand_base_link",
+        mount_point=(0.0, 0.0, 0.0),
+        root_to_wrist_rot=(0.5, 0.5, -0.5, -0.5),
+        last_body="left_wrist_rot_z_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (0.5000016, 0.5000003, -0.4999984, 0.4999997)),
+    ),
+    "floating_leap_bimanual:right": HandWrist(
+        root_link="right_palm_lower",
+        mount_point=(-0.098, -0.038, 0.0),
+        root_to_wrist_rot=(0.0, 1.0, 0.0, 0.0),
+        last_body="right_base",
+        last_body_to_root=((0.0, 0.038, 0.098), (0.707109, 0.0, -0.7071046, 0.0)),
+    ),
+    "floating_leap_bimanual:left": HandWrist(
+        root_link="left_palm_lower_left",
+        mount_point=(-0.17346, -0.05357, 0.0265),
+        root_to_wrist_rot=(0.0, 1.0, 0.0, 0.0),
+        last_body="left_base",
+        last_body_to_root=((0.015, 0.055, 0.17), (0.707109, 0.0, -0.7071046, 0.0)),
+    ),
+    "floating_sharpa_left": HandWrist(
+        root_link="left_hand_C_MC",
+        mount_point=(0.0, 0.0, -0.0295),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="left_hand_C_MC",
+        last_body_to_root=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
+    ),
+    "floating_sharpa_bimanual:right": HandWrist(
+        root_link="right_hand_C_MC",
+        mount_point=(0.0, 0.0, -0.0295),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="right_hand_C_MC",
+        last_body_to_root=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
+    ),
+    "floating_sharpa_bimanual:left": HandWrist(
+        root_link="left_hand_C_MC",
+        mount_point=(0.0, 0.0, -0.0295),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="left_hand_C_MC",
+        last_body_to_root=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
+    ),
+    "floating_wuji_left": HandWrist(
+        root_link="left_palm_link",
+        mount_point=(0.0, 0.0, -0.00899),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="left_palm_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
+    ),
+    "floating_wuji_bimanual:right": HandWrist(
+        root_link="right_palm_link",
+        mount_point=(0.0, 0.0, -0.009),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="right_palm_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
+    ),
+    "floating_wuji_bimanual:left": HandWrist(
+        root_link="left_palm_link",
+        mount_point=(0.0, 0.0, -0.00899),
+        root_to_wrist_rot=(0.0, 0.7071068, 0.0, 0.7071068),
+        last_body="left_palm_link",
+        last_body_to_root=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
+    ),
 }
+
+
+def hand_wrist(robot_type: str | None, side: str, n_hands: int = 1) -> HandWrist | None:
+    """Table entry of one hand of a robot: ``<robot_type>`` for a single-hand robot, ``<robot_type>:<side>`` for a
+    hand of a bimanual one. None when the robot / hand has no entry."""
+    if robot_type is None:
+        return None
+    return HAND_WRISTS.get(robot_type if n_hands == 1 else f"{robot_type}:{side}")
 
 
 # --- quaternion helpers (w, x, y, z) ---------------------------------------------------------------------------
