@@ -135,3 +135,17 @@ Results for the left single hands (GraspKettle) and the bimanual robots (Bimanua
 | wuji bimanual, left | 0.0002 mm, 0.0001° | 0.0002 mm, 0.0001° | 0.0003 mm, 0.0000° | 0.033 mm, 0.307° | 5.41° | 0.81° | +y |
 
 All six right single hands have the thumb on W's −y side.
+
+### Recorded datasets
+
+Real teleoperation pickles were replayed into LeRobot datasets with the `wrist_v1` columns, and the columns were recomputed independently from the raw wrist joints (cross_dex `dexverse_xlvla.check_wrist_v1` / `check_wrist_v1_bimanual`):
+
+| dataset | episodes reproduced | columns vs independent computation |
+|---|---|---|
+| GraspKettle, Sharpa right | 50/50 | 0.001 mm |
+| GraspKettle, Shadow right | 50/50 | 0.001 mm |
+| BimanualLiftTray, Sharpa bimanual | 50/50 | 0.0009 mm, both hands |
+| BimanualLiftTray, Wuji bimanual | 50/50 | 0.0010 mm, both hands |
+| BimanualLiftTray, Shadow bimanual | 49/50 | 0.0016 mm, both hands |
+
+W's world position differs between hands at the start of a task, because each task places the hands by their released wrist joints and the mounting face sits at a different distance from that pivot (BimanualLiftTray start x: Shadow −0.247, Sharpa −0.029, Wuji −0.009).
